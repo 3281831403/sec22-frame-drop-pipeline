@@ -1,23 +1,23 @@
 """Bounded store for assembled request results.
 
 The key of an entry is the band and the limit: the two things that decide how
-long a result list may be.  When the store is full one resident is dropped so a
-burst of distinct requests cannot grow it without bound; picking the victim at
-random keeps admission unbiased when the popularity of requests shifts.
+long a result list may be.  The store keeps at most ``capacity`` residents;
+when a new distinct key arrives at capacity the oldest resident (FIFO, using
+dict insertion order) is evicted, so behaviour is reproducible run to run.
+A capacity of zero is a real zero-resident quota: nothing is retained.
 
-Values are handed back exactly as they were stored.
+Values are handed back exactly as they were stored; callers must not mutate
+them (the query layer returns fresh copies of the hits).
 """
 
 from __future__ import annotations
-
-import random
 
 
 class Cache:
     """A small key/value store with a bounded resident count."""
 
     def __init__(self, capacity=8):
-        self.capacity = int(capacity)
+        self.capacity = max(0, int(capacity))
         self._data = {}
         self.hits = 0
         self.misses = 0
@@ -36,9 +36,14 @@ class Cache:
 
     def put(self, spec, value):
         key = self.key_of(spec)
-        if key not in self._data and len(self._data) > self.capacity:
-            victims = sorted(self._data, key=repr)
-            self._data.pop(random.choice(victims))
+        if key in self._data:
+            self._data[key] = value
+            return
+        if self.capacity <= 0:
+            return
+        while len(self._data) >= self.capacity:
+            oldest = next(iter(self._data))
+            del self._data[oldest]
         self._data[key] = value
 
     def stats(self):
